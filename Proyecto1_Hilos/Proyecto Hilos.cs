@@ -8,14 +8,8 @@ namespace Proyecto1_Hilos
 {
     public partial class Form1 : Form
     {
-        // Declaración de variables de hilos y arreglos estáticos para almacenar resultados
-        private Thread hiloFactorial;
-        private Thread hiloPotencias;
-        private Thread hiloMultiplicar;
-        private static long[] factoriales = new long[10];
-        private static int[] potencias = new int[10];
-        private int indexFactorial = 0;
-        private int indexPotencias = 0;
+        private int hilosActivos;
+        private volatile bool cierreSolicitado;
 
         public Form1()
         {
@@ -58,6 +52,9 @@ namespace Proyecto1_Hilos
             for (int i = 1; i <= 20; i++)
             {
                 Thread.Sleep(1000); // Espera de 1 segundo
+                if (cierreSolicitado)
+                    return;
+
                 Invoke((MethodInvoker)delegate
                 {
                     // Actualización de datos en la interfaz gráfica mediante Invoke
@@ -78,14 +75,19 @@ namespace Proyecto1_Hilos
         // Método para calcular y almacenar factoriales en un hilo separado
         private void VectorFactorial()
         {
+            var factoriales = new long[10];
             for (int i = 1; i <= 20; i++)
             {
                 Thread.Sleep(1000); // Espera de 1 segundo
+                if (cierreSolicitado)
+                    return;
+
                 if (i % 2 != 0)
                 {
+                    string idHilo = Thread.CurrentThread.ManagedThreadId.ToString();
                     Invoke(new Action(() =>
                     {
-                        TXT_Hilos.Text = hiloFactorial.ManagedThreadId.ToString();
+                        TXT_Hilos.Text = idHilo;
                     }));
 
                     long factorial = 1;
@@ -93,14 +95,14 @@ namespace Proyecto1_Hilos
                     {
                         factorial *= j;
                     }
-                    factoriales[indexFactorial++] = factorial;
+                    factoriales[(i - 1) / 2] = factorial;
                 }
             }
 
             Invoke((MethodInvoker)delegate
             {
                 // Actualización de DataGridView con los factoriales calculados
-                dataGridViewFactoriales.DataSource = CrearTablaFactorial();
+                dataGridViewFactoriales.DataSource = CrearTablaFactorial(factoriales);
                 ConfigureDataGridView(dataGridViewFactoriales);
             });
         }
@@ -108,31 +110,36 @@ namespace Proyecto1_Hilos
         // Método para calcular y almacenar potencias en un hilo separado
         private void VectorPotencias()
         {
+            var potencias = new int[10];
             for (int i = 1; i <= 20; i++)
             {
                 Thread.Sleep(1000); // Espera de 1 segundo
+                if (cierreSolicitado)
+                    return;
+
                 if (i % 2 == 0)
                 {
+                    string idHilo = Thread.CurrentThread.ManagedThreadId.ToString();
                     Invoke(new Action(() =>
                     {
-                        TXT_Hilos.Text = hiloPotencias.ManagedThreadId.ToString();
+                        TXT_Hilos.Text = idHilo;
                     }));
 
                     int potencia = i * i;
-                    potencias[indexPotencias++] = potencia;
+                    potencias[i / 2 - 1] = potencia;
                 }
             }
 
             Invoke((MethodInvoker)delegate
             {
                 // Actualización de DataGridView con las potencias calculadas
-                dataGridViewPotencias.DataSource = CrearTablaPotencias();
+                dataGridViewPotencias.DataSource = CrearTablaPotencias(potencias);
                 ConfigureDataGridView(dataGridViewPotencias);
             });
         }
 
         // Método para crear una tabla de multiplicar específica
-        private DataTable CrearTablaMultiplicar(int n)
+        private static DataTable CrearTablaMultiplicar(int n)
         {
             var tablaMultiplicar = new DataTable();
             tablaMultiplicar.Columns.Add("Tabla del " + n);
@@ -145,7 +152,7 @@ namespace Proyecto1_Hilos
         }
 
         // Método para crear una tabla con números del 1 al 20
-        private DataTable CrearTablaNumeros()
+        private static DataTable CrearTablaNumeros()
         {
             var tablaNumeros = new DataTable();
             tablaNumeros.Columns.Add("Numero");
@@ -157,7 +164,7 @@ namespace Proyecto1_Hilos
         }
 
         // Método para crear una tabla con factoriales calculados
-        private DataTable CrearTablaFactorial()
+        private static DataTable CrearTablaFactorial(long[] factoriales)
         {
             var tablaFactorial = new DataTable();
             tablaFactorial.Columns.Add("Factorial");
@@ -171,7 +178,7 @@ namespace Proyecto1_Hilos
         }
 
         // Método para crear una tabla con potencias calculadas
-        private DataTable CrearTablaPotencias()
+        private static DataTable CrearTablaPotencias(int[] potencias)
         {
             var tablaPotencias = new DataTable();
             tablaPotencias.Columns.Add("Potencia");
@@ -185,13 +192,13 @@ namespace Proyecto1_Hilos
         }
 
         // Determina si un número es par o impar
-        private string DeterminarParidad(int i)
+        private static string DeterminarParidad(int i)
         {
             return i % 2 == 0 ? "par" : "impar";
         }
 
         // Configura el modo de ajuste y alineación de columnas en un DataGridView
-        private void ConfigureDataGridView(DataGridView dgv)
+        private static void ConfigureDataGridView(DataGridView dgv)
         {
             dgv.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
             foreach (DataGridViewColumn column in dgv.Columns)
@@ -201,21 +208,57 @@ namespace Proyecto1_Hilos
         }
 
         // Evento de clic en el botón "Salir" para cerrar la aplicación
-        private void btn_Salir_Click(object sender, EventArgs e)
+        private void Btn_Salir_Click(object sender, EventArgs e)
         {
             Close();
         }
 
-        // Evento de clic en el botón "Iniciar" para iniciar los hilos de cálculo
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+
+            if (e.Cancel || hilosActivos == 0)
+                return;
+
+            // Mantiene el formulario disponible para Invoke mientras terminan los hilos.
+            cierreSolicitado = true;
+            e.Cancel = true;
+        }
+
         private void Btn_Iniciar_Click(object sender, EventArgs e)
         {
-            hiloFactorial = new Thread(VectorFactorial);
-            hiloPotencias = new Thread(VectorPotencias);
-            hiloMultiplicar = new Thread(Ejecutar);
+            if (hilosActivos != 0 || cierreSolicitado)
+                return;
 
-            hiloFactorial.Start();
-            hiloPotencias.Start();
-            hiloMultiplicar.Start();
+            Btn_Iniciar.Enabled = false;
+            hilosActivos = 3;
+
+            IniciarHilo(VectorFactorial);
+            IniciarHilo(VectorPotencias);
+            IniciarHilo(Ejecutar);
+        }
+
+        private void IniciarHilo(ThreadStart calcular)
+        {
+            var hilo = new Thread(() =>
+            {
+                calcular();
+                Invoke((MethodInvoker)AlTerminarHilo);
+            });
+
+            hilo.Start();
+        }
+
+        private void AlTerminarHilo()
+        {
+            hilosActivos--;
+            if (hilosActivos != 0)
+                return;
+
+            if (cierreSolicitado)
+                BeginInvoke((MethodInvoker)Close);
+            else
+                Btn_Iniciar.Enabled = true;
         }
     }
 }
